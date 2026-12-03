@@ -88,6 +88,22 @@ jobs:
           done
           grep -nE 'CONFIG_(KSU|KPROBES)=' "$DEF" || true
 
+      - name: 修补上游源码的编译阻塞问题
+        run: |
+          set -e
+          python3 - <<'PYEOF'
+          p = 'kernel/trace/trace_event_perf.c'
+          s = open(p).read()
+          old = "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n\tstruct perf_event *event;\n"
+          new = "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n"
+          if old in s:
+              s = s.replace(old, new)
+              open(p, 'w').write(s)
+              print('trace_event_perf.c: 已移除重复的 event 声明')
+          else:
+              print('trace_event_perf.c: 未匹配到重复声明，跳过')
+          PYEOF
+
       - name: 编译内核
         run: |
           set -e
@@ -104,8 +120,18 @@ jobs:
           echo ">>> 生成配置"
           make O=out ARCH=arm64 $MKARGS vendor/sdmsteppe_defconfig
 
-          echo ">>> 开始编译"
-          make O=out ARCH=arm64 $MKARGS -j"$(nproc)" Image.gz-dtb
+          echo ">>> 开始编译（-k 一次性暴露全部错误）"
+          set +e
+          make O=out ARCH=arm64 $MKARGS -k -j"$(nproc)" Image.gz-dtb 2>&1 | tee out/build.log
+          rc=${PIPESTATUS[0]}
+          echo ">>> make 退出码: $rc"
+          echo ">>> 错误汇总（前 80 条）"
+          grep -nE 'error:|fatal error|Error [0-9]' out/build.log | head -n 80
+          if [ ! -f out/arch/arm64/boot/Image.gz-dtb ]; then
+            echo "::error::编译未产出 Image.gz-dtb"
+            exit 1
+          fi
+          echo ">>> 产物已生成"
 
       - name: 用 AnyKernel3 打包成可刷入 zip
         run: |
