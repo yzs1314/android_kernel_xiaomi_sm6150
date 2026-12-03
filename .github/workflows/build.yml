@@ -92,16 +92,36 @@ jobs:
         run: |
           set -e
           python3 - <<'PYEOF'
-          p = 'kernel/trace/trace_event_perf.c'
-          s = open(p).read()
-          old = "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n\tstruct perf_event *event;\n"
-          new = "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n"
-          if old in s:
-              s = s.replace(old, new)
-              open(p, 'w').write(s)
-              print('trace_event_perf.c: 已移除重复的 event 声明')
+          def patch(path, old, new, note):
+              s = open(path).read()
+              if old in s:
+                  open(path, 'w').write(s.replace(old, new, 1))
+                  print(path + ': ' + note)
+              else:
+                  print(path + ': 未匹配，跳过')
+
+          patch('kernel/trace/trace_event_perf.c',
+                "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n\tstruct perf_event *event;\n",
+                "\tstruct perf_event *event;\n\tstruct ftrace_entry *entry;\n",
+                '移除重复的 event 声明')
+
+          patch('lib/fault-inject.c',
+                "\t\t\tif (!WRITE_ONCE(current->fail_nth, fail_nth - 1))\n",
+                "\t\t\tcurrent->fail_nth = fail_nth - 1;\n\t\t\tif (!current->fail_nth)\n",
+                'WRITE_ONCE 位域写法改为普通赋值')
+
+          mk = 'arch/arm64/boot/dts/qcom/Makefile'
+          src = open(mk).read().split('\n')
+          kept = [l for l in src if 'sa6155' not in l]
+          for i in range(len(kept) - 1):
+              nxt = kept[i + 1]
+              if kept[i].rstrip().endswith('\\') and nxt and not nxt.startswith(('\t', ' ')):
+                  kept[i] = kept[i].rstrip()[:-1].rstrip()
+          if len(kept) != len(src):
+              open(mk, 'w').write('\n'.join(kept))
+              print(mk + ': 移除 ' + str(len(src) - len(kept)) + ' 行与本机型无关的 sa6155 dtb')
           else:
-              print('trace_event_perf.c: 未匹配到重复声明，跳过')
+              print(mk + ': 无需修改')
           PYEOF
 
       - name: 编译内核
