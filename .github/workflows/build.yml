@@ -110,6 +110,34 @@ jobs:
                 "\t\t\tcurrent->fail_nth = fail_nth - 1;\n\t\t\tif (!current->fail_nth)\n",
                 'WRITE_ONCE 位域写法改为普通赋值')
 
+          sysctl = 'kernel/sysctl.c'
+          s = open(sysctl).read()
+          for name, var in (('sched_conservative_pl', 'sysctl_sched_conservative_pl'),
+                            ('sched_many_wakeup_threshold', 'sysctl_sched_many_wakeup_threshold')):
+              blk = '\t{\n\t\t.procname\t= "' + name + '",\n\t\t.data\t\t= &' + var + ',\n'
+              i = s.find(blk)
+              if i >= 0:
+                  j = s.find('\t},\n', i)
+                  if j > 0:
+                      s = s[:i] + s[j + 4:]
+                      print(sysctl + ': 移除无定义的 ' + name + ' 条目')
+          open(sysctl, 'w').write(s)
+
+          efistub = 'drivers/firmware/efi/libstub/string.c'
+          try:
+              st = open(efistub).read()
+              if 'strrchr' not in st:
+                  st += ('\nchar *strrchr(const char *s, int c)\n{\n'
+                         '\tconst char *last = NULL;\n\n'
+                         '\tdo {\n\t\tif (*s == (char)c)\n\t\t\tlast = s;\n\t} while (*s++);\n\n'
+                         '\treturn (char *)last;\n}\n')
+                  open(efistub, 'w').write(st)
+                  print(efistub + ': 补充 strrchr 实现')
+              else:
+                  print(efistub + ': 已含 strrchr，跳过')
+          except FileNotFoundError:
+              print(efistub + ': 文件不存在，跳过')
+
           mk = 'arch/arm64/boot/dts/qcom/Makefile'
           src = open(mk).read().split('\n')
           kept = [l for l in src if 'sa6155' not in l]
