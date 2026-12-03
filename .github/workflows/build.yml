@@ -1,0 +1,129 @@
+name: Build davinci kernel (LOS 23.2 + PID_NS/IPC_NS)
+
+# 放在 fork 出来的 android_kernel_xiaomi_sm6150 仓库 -> .github/workflows/build.yml
+# 触发：Actions 页面 -> 本工作流 -> Run workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu:
+        description: 'KernelSU 集成方式（首次建议 none，先验证能开机）'
+        required: true
+        default: none
+        type: choice
+        options:
+          - none
+          - ksunext
+          - ksu-0.9.5
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: 检出内核源码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安装编译依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential flex g++-multilib gcc-multilib \
+            git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev \
+            libelf-dev liblz4-tool libncurses5-dev libsdl1.2-dev libssl-dev libxml2 \
+            libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+            zlib1g-dev python3 cpio
+
+      - name: 拉取 LineageOS 官方内核工具链
+        run: |
+          set -e
+          git clone --depth=1 -b lineage-20.0 \
+            https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b clang
+          git clone --depth=1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 gcc64
+          git clone --depth=1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 gcc32
+
+      - name: 修改 defconfig（开启容器必需命名空间）
+        run: |
+          set -e
+          DEF=arch/arm64/configs/vendor/sdmsteppe_defconfig
+
+          enable_sym() {
+            local k="$1"
+            sed -i "/^# ${k} is not set/d" "$DEF"
+            sed -i "/^${k}=/d" "$DEF"
+            echo "${k}=y" >> "$DEF"
+          }
+
+          enable_sym CONFIG_PID_NS
+          enable_sym CONFIG_IPC_NS
+          enable_sym CONFIG_SYSVIPC
+          enable_sym CONFIG_SYSVIPC_SYSCTL
+          enable_sym CONFIG_POSIX_MQUEUE
+
+          echo "===== 改动结果 ====="
+          grep -nE 'CONFIG_(NAMESPACES|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE)=' "$DEF"
+
+      - name: 集成 KernelSU（可选步骤）
+        if: inputs.ksu != 'none'
+        run: |
+          set -e
+          if [ "${{ inputs.ksu }}" = "ksunext" ]; then
+            echo ">>> 集成 KernelSU-Next legacy"
+            curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s legacy \
+              || curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" | bash -s legacy
+          else
+            echo ">>> 集成 KernelSU v0.9.5（非 GKI 最后支持版本）"
+            curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s v0.9.5
+          fi
+
+          DEF=arch/arm64/configs/vendor/sdmsteppe_defconfig
+          for k in CONFIG_KPROBES CONFIG_KPROBE_EVENTS CONFIG_HAVE_KPROBES CONFIG_KSU; do
+            sed -i "/^# ${k} is not set/d" "$DEF"
+            sed -i "/^${k}=/d" "$DEF"
+            echo "${k}=y" >> "$DEF"
+          done
+          grep -nE 'CONFIG_(KSU|KPROBES)=' "$DEF" || true
+
+      - name: 编译内核
+        run: |
+          set -e
+          export PATH="$PWD/clang/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CC=clang
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE="$PWD/gcc64/bin/aarch64-linux-android-"
+          export CROSS_COMPILE_ARM32="$PWD/gcc32/bin/arm-linux-androideabi-"
+
+          make O=out vendor/sdmsteppe_defconfig
+          make O=out -j"$(nproc)" Image.gz-dtb
+
+      - name: 用 AnyKernel3 打包成可刷入 zip
+        run: |
+          set -e
+          ls -lh out/arch/arm64/boot/
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 zipper
+          cp out/arch/arm64/boot/Image.gz-dtb zipper/
+
+          cd zipper
+          sed -i 's|^kernel.string=.*|kernel.string=davinci LOS23.2 PID_NS/IPC_NS kernel|' anykernel.sh
+          sed -i 's|^device.name1=.*|device.name1=davinci|' anykernel.sh
+          sed -i 's|^IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=0;|' anykernel.sh
+          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' anykernel.sh
+          grep -nE '^(device.name1|IS_SLOT_DEVICE|BLOCK|kernel.string)=' anykernel.sh
+
+          zip -r9 ../davinci-kernel.zip . -x '.git/*' README.md
+          cd ..
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: davinci-kernel-${{ inputs.ksu }}
+          path: |
+            davinci-kernel.zip
+            out/arch/arm64/boot/Image.gz-dtb
+          retention-days: 30
