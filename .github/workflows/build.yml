@@ -67,7 +67,7 @@ jobs:
 
           # 版本串对齐 LineageOS 官方内核，使 vendor 分区官方 .ko 的 vermagic 校验通过
           sed -i '/^CONFIG_LOCALVERSION=/d' "$DEF"
-          echo 'CONFIG_LOCALVERSION="-perf-ge03e5ba22586"' >> "$DEF"
+          echo 'CONFIG_LOCALVERSION=""' >> "$DEF"
           sed -i '/^CONFIG_LOCALVERSION_AUTO/d' "$DEF"
           echo '# CONFIG_LOCALVERSION_AUTO is not set' >> "$DEF"
 
