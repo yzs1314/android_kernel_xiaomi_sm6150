@@ -5726,7 +5726,7 @@ CONFIG_MACH_XIAOMI_DAVINCI=y
 #
 
 # ---- 改动：对齐 LineageOS 官方 vermagic，使 vendor 分区官方 .ko 可正常加载 ----
-CONFIG_LOCALVERSION="-perf-ge03e5ba22586"
+CONFIG_LOCALVERSION=""
 # CONFIG_LOCALVERSION_AUTO is not set
 
 # ---- 改动：容器必需命名空间 / System V IPC ----
