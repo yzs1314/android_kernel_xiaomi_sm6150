@@ -65,6 +65,21 @@ jobs:
           enable_sym CONFIG_SYSVIPC_SYSCTL
           enable_sym CONFIG_POSIX_MQUEUE
 
+          # Droidspaces 检测到的可选能力补齐
+          # devtmpfs：硬件直通模式（不设 DEVTMPFS_MOUNT，避免与 Android init 争 /dev）
+          enable_sym CONFIG_DEVTMPFS
+          # macvlan：--net=macvlan 独立 IP
+          enable_sym CONFIG_MACVLAN
+          # IPv6 NAT：--net=nat 的 IPv6 支持
+          enable_sym CONFIG_NF_NAT_IPV6
+          enable_sym CONFIG_IP6_NF_NAT
+          enable_sym CONFIG_IP6_NF_TARGET_MASQUERADE
+          # cgroup 限流：--cpus / --pids-limit
+          enable_sym CONFIG_CFS_BANDWIDTH
+          enable_sym CONFIG_CGROUP_PIDS
+          # user namespace：沙箱 / 非特权 Docker-Podman
+          enable_sym CONFIG_USER_NS
+
           # 版本串对齐 LineageOS 官方内核，使 vendor 分区官方 .ko 的 vermagic 校验通过
           sed -i '/^CONFIG_LOCALVERSION=/d' "$DEF"
           echo 'CONFIG_LOCALVERSION=""' >> "$DEF"
@@ -72,7 +87,7 @@ jobs:
           echo '# CONFIG_LOCALVERSION_AUTO is not set' >> "$DEF"
 
           echo "===== 关键项核对 ====="
-          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE|LOCALVERSION|AKM09970|TI_DRV8846|TOUCHSCREEN_GOODIX_GTX8|CMDLINE)=' "$DEF" || true
+          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE|DEVTMPFS|MACVLAN|NF_NAT_IPV6|IP6_NF_NAT|IP6_NF_TARGET_MASQUERADE|CFS_BANDWIDTH|CGROUP_PIDS|USER_NS|LOCALVERSION|AKM09970|TI_DRV8846|TOUCHSCREEN_GOODIX_GTX8|CMDLINE)=' "$DEF" || true
 
       - name: 集成 KernelSU（可选步骤）
         if: inputs.ksu != 'none'
@@ -191,7 +206,7 @@ jobs:
           echo ">>> kernel.release = $KREL  (期望 4.14.357-openela-perf-ge03e5ba22586)"
           zcat out/arch/arm64/boot/Image.gz 2>/dev/null | strings | grep -m2 -E 'Linux version|openela-perf' || true
           echo ">>> 实际生效配置"
-          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|LOCALVERSION)=' out/.config || true
+          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|DEVTMPFS|MACVLAN|IP6_NF_NAT|IP6_NF_TARGET_MASQUERADE|CFS_BANDWIDTH|CGROUP_PIDS|USER_NS|KSU|LOCALVERSION)=' out/.config || true
           ls -l out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz 2>/dev/null || true
           echo ">>> 产物已生成"
 
