@@ -64,8 +64,18 @@ jobs:
           enable_sym CONFIG_SYSVIPC_SYSCTL
           enable_sym CONFIG_POSIX_MQUEUE
 
+          disable_sym() {
+            local k="$1"
+            sed -i "/^# ${k} is not set/d" "$DEF"
+            sed -i "/^${k}=/d" "$DEF"
+            echo "# ${k} is not set" >> "$DEF"
+          }
+
+          # 关闭 EFI stub：避免 Image 开头出现 PE/MZ 头，保证 code0 是标准 b 指令
+          disable_sym CONFIG_EFI_STUB
+
           echo "===== 改动结果 ====="
-          grep -nE 'CONFIG_(NAMESPACES|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE)=' "$DEF"
+          grep -nE 'CONFIG_(NAMESPACES|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE|EFI_STUB)=' "$DEF"
 
       - name: 集成 KernelSU（可选步骤）
         if: inputs.ksu != 'none'
