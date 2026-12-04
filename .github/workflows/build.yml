@@ -46,10 +46,11 @@ jobs:
           git clone --depth=1 \
             https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 gcc32
 
-      - name: 修改 defconfig（开启容器必需命名空间）
+      - name: 准备 defconfig（LineageOS 官方配置基底 + 命名空间）
         run: |
           set -e
-          DEF=arch/arm64/configs/vendor/sdmsteppe_defconfig
+          DEF=arch/arm64/configs/davinci_official_defconfig
+          test -f "$DEF" || { echo "::error::缺少 $DEF"; exit 1; }
 
           enable_sym() {
             local k="$1"
@@ -64,18 +65,14 @@ jobs:
           enable_sym CONFIG_SYSVIPC_SYSCTL
           enable_sym CONFIG_POSIX_MQUEUE
 
-          disable_sym() {
-            local k="$1"
-            sed -i "/^# ${k} is not set/d" "$DEF"
-            sed -i "/^${k}=/d" "$DEF"
-            echo "# ${k} is not set" >> "$DEF"
-          }
+          # 版本串对齐 LineageOS 官方内核，使 vendor 分区官方 .ko 的 vermagic 校验通过
+          sed -i '/^CONFIG_LOCALVERSION=/d' "$DEF"
+          echo 'CONFIG_LOCALVERSION="-perf-ge03e5ba22586"' >> "$DEF"
+          sed -i '/^CONFIG_LOCALVERSION_AUTO/d' "$DEF"
+          echo '# CONFIG_LOCALVERSION_AUTO is not set' >> "$DEF"
 
-          # 关闭 EFI stub：避免 Image 开头出现 PE/MZ 头，保证 code0 是标准 b 指令
-          disable_sym CONFIG_EFI_STUB
-
-          echo "===== 改动结果 ====="
-          grep -nE 'CONFIG_(NAMESPACES|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE|EFI_STUB)=' "$DEF"
+          echo "===== 关键项核对 ====="
+          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|POSIX_MQUEUE|LOCALVERSION|AKM09970|TI_DRV8846|TOUCHSCREEN_GOODIX_GTX8|CMDLINE)=' "$DEF" || true
 
       - name: 集成 KernelSU（可选步骤）
         if: inputs.ksu != 'none'
@@ -90,7 +87,7 @@ jobs:
             curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s v0.9.5
           fi
 
-          DEF=arch/arm64/configs/vendor/sdmsteppe_defconfig
+          DEF=arch/arm64/configs/davinci_official_defconfig
           for k in CONFIG_KPROBES CONFIG_KPROBE_EVENTS CONFIG_HAVE_KPROBES CONFIG_KSU; do
             sed -i "/^# ${k} is not set/d" "$DEF"
             sed -i "/^${k}=/d" "$DEF"
@@ -170,13 +167,14 @@ jobs:
           export SUBARCH=arm64
 
           # 内核 Makefile 里 CC 是强制赋值，必须走 make 命令行参数，否则退回 gcc 4.9
-          MKARGS="CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=$PWD/gcc64/bin/aarch64-linux-android- CROSS_COMPILE_ARM32=$PWD/gcc32/bin/arm-linux-androideabi-"
+          MKARGS="CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=$PWD/gcc64/bin/aarch64-linux-android- CROSS_COMPILE_ARM32=$PWD/gcc32/bin/arm-linux-androideabi- LOCALVERSION=-perf-ge03e5ba22586"
 
           echo ">>> 编译器版本"
           clang --version | head -n 2
 
           echo ">>> 生成配置"
-          make O=out ARCH=arm64 $MKARGS vendor/sdmsteppe_defconfig
+          make O=out ARCH=arm64 $MKARGS davinci_official_defconfig
+          make O=out ARCH=arm64 $MKARGS olddefconfig
 
           echo ">>> 开始编译（-k 一次性暴露全部错误）"
           set +e
@@ -189,6 +187,12 @@ jobs:
             echo "::error::编译未产出 Image.gz-dtb"
             exit 1
           fi
+          KREL=$(cat out/include/config/kernel.release 2>/dev/null || echo unknown)
+          echo ">>> kernel.release = $KREL  (期望 4.14.357-openela-perf-ge03e5ba22586)"
+          zcat out/arch/arm64/boot/Image.gz 2>/dev/null | strings | grep -m2 -E 'Linux version|openela-perf' || true
+          echo ">>> 实际生效配置"
+          grep -E '^CONFIG_(MACH_XIAOMI_DAVINCI|PID_NS|IPC_NS|SYSVIPC|SYSVIPC_SYSCTL|LOCALVERSION)=' out/.config || true
+          ls -l out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz 2>/dev/null || true
           echo ">>> 产物已生成"
 
       - name: 用 AnyKernel3 打包成可刷入 zip
@@ -215,4 +219,6 @@ jobs:
           path: |
             davinci-kernel.zip
             out/arch/arm64/boot/Image.gz-dtb
+            out/arch/arm64/boot/Image.gz
+            out/include/config/kernel.release
           retention-days: 30
